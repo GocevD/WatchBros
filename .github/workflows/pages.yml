@@ -25,7 +25,7 @@ jobs:
         env:
           VITE_SIGNAL_URL: ${{ vars.VITE_SIGNAL_URL }}
           VITE_STUN_URL: ${{ vars.VITE_STUN_URL }}
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
   deploy:
@@ -40,5 +40,5 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - name: Deploy static app
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         id: pages
