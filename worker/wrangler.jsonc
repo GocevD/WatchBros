@@ -1,0 +1,8 @@
+{
+  "name": "vesper-signal",
+  "main": "index.ts",
+  "compatibility_date": "2026-06-01",
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "vars": { "ORIGIN": "http://localhost:5173" },
+}
