@@ -856,6 +856,45 @@ select {
 .preview meter::-webkit-meter-optimum-value {
   background: #8fddbb;
 }
+.viewer-volume {
+  margin: 18px 0;
+  font-size: 0.9rem;
+  font-weight: 510;
+}
+.viewer-volume b {
+  font-variant-numeric: tabular-nums;
+  color: #c6b6ff;
+}
+.viewer-volume input[type='range'] {
+  display: block;
+  width: 100%;
+  margin: 9px 0;
+}
+.viewer-volume.compact {
+  width: 210px;
+  margin: 0;
+  font-size: 0.8rem;
+}
+.viewer-volume.compact input {
+  margin: 4px 0 0;
+}
+.viewer-volume.compact meter {
+  width: 58px;
+}
+.volume-presets {
+  display: flex;
+  gap: 8px;
+}
+.volume-presets button {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.8rem;
+}
+@media (max-width: 840px) {
+  .playback .viewer-volume {
+    display: none;
+  }
+}
 .audio-notice span {
   max-width: 620px;
 }

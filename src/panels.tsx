@@ -16,7 +16,7 @@ import {
   Headphones,
   Mic,
 } from 'lucide-react'
-import { codecs, type Settings } from './media'
+import { codecs, maxSharedVolume, type Settings } from './media'
 import { endpoint } from './signal'
 import type { Room, Link } from './room'
 import { congested } from './stats'
@@ -211,6 +211,46 @@ export function LevelMeter({ label, analyser }: { label: string; analyser?: Anal
   }, [analyser])
   return <meter ref={meter} aria-label={label} min={0} max={1} value={0} />
 }
+export function ViewerVolume({ r, compact = false }: { r: Room; compact?: boolean }) {
+  const volume = r.s.system
+  const update = (value: number) => {
+    r.media.resume()
+    void r.configure({ system: value })
+  }
+  return (
+    <div className={compact ? 'viewer-volume compact' : 'viewer-volume'}>
+      <div className="row">
+        <span>{compact ? 'For viewers' : 'Shared audio for viewers'}</span>
+        {compact && <LevelMeter label="Shared audio level" analyser={r.media.analyser} />}
+        <b>{r.media.muted ? 'Muted' : volume + '%'}</b>
+      </div>
+      <input
+        aria-label={compact ? 'Volume for viewers' : 'Shared audio for viewers'}
+        aria-valuetext={volume + '%'}
+        type="range"
+        min="0"
+        max={maxSharedVolume}
+        value={volume}
+        onChange={(e) => update(e.currentTarget.valueAsNumber)}
+      />
+      {!compact && (
+        <>
+          <div className="volume-presets">
+            {[100, 200, 400].map((n) => (
+              <button key={n} className={volume === n ? 'selected' : ''} onClick={() => update(n)}>
+                {n === 100 ? 'Reset to 100%' : n + '%'}
+              </button>
+            ))}
+          </div>
+          <p>
+            Lower the movie volume in your player for yourself. Raise this slider gradually for viewers.
+            It leaves voice chat unchanged.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
 function VoicePlayback({ r }: { r: Room }) {
   return (
     <>
@@ -296,7 +336,7 @@ export function SettingsPanel({ r }: { r: Room }) {
           onChange={(e) => void r.configure({ stereo: e.target.checked })}
         />
       </label>
-      {range('Shared audio', 'system', 0, 100, '%')}
+      <ViewerVolume r={r} />
       {range('Microphone', 'mic', 0, 100, '%')}
       <VoicePlayback r={r} />
       <hr />

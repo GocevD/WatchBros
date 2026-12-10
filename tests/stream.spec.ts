@@ -690,6 +690,47 @@ test('window capture isolates audio, retries stay scoped and desktop sound requi
   await v.close()
   expect(errors).toEqual([])
 })
+test('volume for viewers boosts only the outgoing track and resets on source changes', async ({
+  page: p,
+  browser,
+}) => {
+  errors.length = 0
+  await observe(p)
+  await p.goto('./')
+  await click(p, 'Create room')
+  const v = await join(browser, await invite(p), 'Jo')
+  await approve(p)
+  await click(p, 'Share screen')
+  await expect.poll(() => media(v)).toBe(true)
+  const slider = p.getByRole('slider', { name: 'Volume for viewers', exact: true })
+  const direct = () =>
+    p.evaluate(
+      () =>
+        window.pcs[0].getTransceivers()[1].sender.track ===
+        (document.querySelector('video')?.srcObject as MediaStream)?.getAudioTracks()[0],
+    )
+  await expect(slider).toHaveValue('100')
+  await slider.press('End')
+  await expect(slider).toHaveValue('800')
+  await expect.poll(direct).toBe(false)
+  await expect(p.locator('video')).toHaveJSProperty('muted', true)
+  expect(await p.evaluate(() => JSON.parse(localStorage.getItem('vesper-settings')!).system)).toBe(100)
+  await p.screenshot({ path: 'test-results/volume.png' })
+  await click(p, 'Stream settings')
+  await click(p, 'Reset to 100%')
+  await expect.poll(direct).toBe(true)
+  await click(p, '200%')
+  await p.screenshot({ path: 'test-results/volume-settings.png' })
+  await click(p, 'Close')
+  await expect(slider).toHaveValue('200')
+  await click(p, 'Switch screen')
+  await expect(slider).toHaveValue('100')
+  await expect.poll(() => media(v)).toBe(true)
+  await click(p, 'End room')
+  await click(p, 'End for everyone')
+  await v.close()
+  expect(errors).toEqual([])
+})
 test('missing audio offers a new picker, keeps the viewer and recovers sound', async ({
   page: p,
   browser,

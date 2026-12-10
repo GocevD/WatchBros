@@ -53,7 +53,9 @@ try {
       const tone = ctxAudio.createOscillator()
       tone.frequency.value = 780
       const output = ctxAudio.createMediaStreamDestination()
-      tone.connect(output)
+      const quietMovie = ctxAudio.createGain()
+      quietMovie.gain.value = 0.16
+      tone.connect(quietMovie).connect(output)
       tone.start()
       stream.addTrack(output.stream.getAudioTracks()[0])
       // Simulate the host losing playback while the picker is open.
@@ -142,9 +144,18 @@ try {
       expect(peaks[2]).toBeLessThan(peaks[i] - 35)
       expect(peaks[1 - i]).toBeLessThan(peaks[i] - 35)
     }
+    return readings
   }
-  await checkIsolation()
+  const original = await checkIsolation()
   await p.getByRole('button', { name: 'Stream settings' }).click()
+  await p.getByRole('button', { name: '400%', exact: true }).click()
+  const boosted = await checkIsolation()
+  const change = boosted[0][0] - original[0][0]
+  console.log('Movie gain at 400%', change, 'dB')
+  expect(change).toBeGreaterThan(10)
+  expect(change).toBeLessThan(14)
+  expect(Math.abs(boosted[1][1] - original[1][1])).toBeLessThan(1.5)
+  await p.getByRole('button', { name: 'Reset to 100%' }).click()
   await expect.poll(() => p.getByLabel('Incoming voices').evaluate((m) => m.value)).toBeGreaterThan(0.1)
   await p.getByRole('button', { name: 'Restore voice playback' }).click()
   await expect.poll(() => p.evaluate(() => window.voicePlayers[0].muted)).toBe(true)

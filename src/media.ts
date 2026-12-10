@@ -12,6 +12,15 @@ export const defaults = {
   mic: 75,
 }
 export type Settings = typeof defaults
+export const maxSharedVolume = 800
+// Reserve enough headroom for an 8x boost before the waveshaper clamps its
+// input to [-1, 1]. Only round off loud peaks, leaving quiet passages linear.
+const headroom = maxSharedVolume / 100
+const peakCurve = Float32Array.from({ length: 32769 }, (_, i) => {
+  const x = (i / 16384 - 1) * headroom
+  const peak = Math.abs(x)
+  return peak <= 0.85 ? x : Math.sign(x) * (0.85 + 0.13 * Math.tanh((peak - 0.85) / 0.13))
+})
 export function preferences() {
   const s = { ...defaults }
   try {
@@ -21,6 +30,7 @@ export function preferences() {
   } catch {
     /* Private browsing may disable persistence. */
   }
+  s.system = Math.max(0, Math.min(100, s.system))
   return s
 }
 export function codecs() {
@@ -84,6 +94,7 @@ export class Capture {
   context?: AudioContext
   mix?: MediaStreamAudioDestinationNode
   systemGain?: GainNode
+  private peaks?: WaveShaperNode
 
   paused = false
   muted = false
@@ -140,6 +151,8 @@ export class Capture {
     this.video!.onended = ended
     this.input?.disconnect()
     this.systemGain?.disconnect()
+    this.peaks?.disconnect()
+    this.peaks = undefined
     this.analyser = this.input = this.systemGain = undefined
     this.mix ??= this.context.createMediaStreamDestination()
     this.resume()
@@ -148,9 +161,12 @@ export class Capture {
       this.input = this.context.createMediaStreamSource(new MediaStream([track]))
       this.analyser = this.context.createAnalyser()
       this.analyser.fftSize = 1024
-      this.input.connect(this.analyser)
       this.systemGain = this.context.createGain()
-      this.input.connect(this.systemGain).connect(this.mix)
+      this.systemGain.gain.value = s.system / maxSharedVolume
+      this.peaks = this.context.createWaveShaper()
+      this.peaks.curve = peakCurve
+      this.input.connect(this.systemGain).connect(this.peaks).connect(this.mix)
+      this.peaks.connect(this.analyser)
       track.onended = () => {
         if (this.screen !== stream) return
         this.confirmWindow = false
@@ -160,11 +176,16 @@ export class Capture {
     await this.configure(s)
   }
   levels(s: Settings) {
-    // Avoid an unnecessary audio processing hop at full volume.
+    // At 100% keep sending the original capture without any processing.
     this.unity = s.system === 100
     const track = this.screen?.getAudioTracks()[0]
     if (track) track.enabled = !this.confirmWindow && !this.muted && s.system > 0
-    if (this.systemGain) this.systemGain.gain.value = this.muted ? 0 : s.system / 100
+    if (this.systemGain && this.context) {
+      const gain = this.systemGain.gain
+      const now = this.context.currentTime
+      gain.cancelScheduledValues(now)
+      gain.setTargetAtTime(this.muted ? 0 : s.system / maxSharedVolume, now, 0.012)
+    }
   }
   async configure(s: Settings) {
     this.levels(s)
@@ -185,6 +206,7 @@ export class Capture {
     stop(this.mix?.stream)
     void this.context?.close()
     this.screen = this.mix = this.context = this.systemGain = this.analyser = this.input = undefined
+    this.peaks = undefined
     this.paused = false
     this.muted = false
   }

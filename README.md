@@ -22,6 +22,8 @@ Open [localhost:5173](http://localhost:5173/) or the URL Vite prints. In other s
 
 ## Voice chat and shared audio
 
+**For viewers** adjusts the movie level sent to the room. If the movie is too loud for you, turn it down in VLC, then raise **For viewers** gradually. **Settings → Audio → Shared audio for viewers** has the same slider and presets. Start at 100% and try 200% if needed. Boosts up to 800% are available for quiet sources. Loud peaks are softened. The boost resets when you stop or switch sources. It cannot restore audio muted at the source. Voice chat and your local playback are independent of this slider.
+
 After approval, **Mic off** turns on your microphone with permission. **Mic on** stops capture. The headphones button controls the voices you hear. The speaker controls the sound of the shared screen. These controls are independent. Everyone starts with their mic off and can talk before sharing begins.
 
 The host receives each viewer's microphone on a separate WebRTC audio channel. The host browser mixes voices for each listener, excluding that listener's own microphone. Voice uses a separate 40 kbps target per outgoing connection. All approved participants can hear a live mic. Use headphones to avoid acoustic feedback.

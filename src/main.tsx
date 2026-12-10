@@ -47,7 +47,7 @@ import {
   clock,
   health,
   AudioSource,
-  LevelMeter,
+  ViewerVolume,
 } from './panels'
 
 const supported = !!(window.isSecureContext && window.crypto?.subtle && window.RTCPeerConnection)
@@ -123,9 +123,8 @@ function AudioMeter({ r }: { r: Room }) {
     )
   if (!r.media.audio) return <small className="preview">Video only</small>
   return (
-    <div className="status preview">
-      {r.media.muted || !r.s.system ? 'Sound muted' : 'Shared audio'}
-      <LevelMeter label="Shared audio level" analyser={r.media.analyser} />
+    <div className="preview">
+      <ViewerVolume r={r} compact />
     </div>
   )
 }
@@ -379,6 +378,7 @@ function Player({
       {r.host && full && (
         <div className="playback">
           <VoiceControls r={r} />
+          {r.media.audio && <ViewerVolume r={r} compact />}
           <div className="spacer" />
           <button className="danger" onClick={r.stop} aria-label="Stop sharing">
             <Square />

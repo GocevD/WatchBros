@@ -570,7 +570,10 @@ export class Room {
     this.warning = ''
     this.voice.resumePlayback()
     try {
-      await this.media.select(this.s, this.stop, this.publish, () => !this.ended && this.selecting)
+      // A boost for a quiet movie should not carry over to a louder source.
+      const next = original ? { ...this.s, system: Math.min(100, this.s.system) } : this.s
+      await this.media.select(next, this.stop, this.publish, () => !this.ended && this.selecting)
+      if (this.media.screen !== original) this.s.system = next.system
       if (!this.ended) this.publish()
     } catch (e) {
       if (this.media.screen !== original) this.stop()
@@ -590,6 +593,7 @@ export class Room {
   }
   stop = () => {
     this.selecting = false
+    this.s.system = Math.min(100, this.s.system)
     this.media.clear()
     this.voice.off()
     this.publish()
@@ -598,7 +602,10 @@ export class Room {
     const before = this.s
     this.s = { ...before, ...change }
     try {
-      localStorage.setItem('vesper-settings', JSON.stringify(this.s))
+      localStorage.setItem(
+        'vesper-settings',
+        JSON.stringify({ ...this.s, system: Math.min(100, this.s.system) }),
+      )
     } catch {
       /* Memory only */
     }
