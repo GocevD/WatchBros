@@ -50,6 +50,25 @@ try {
   await host.getByText('Approve', { exact: true }).click()
   await host.keyboard.press('Escape')
   await v.waitForFunction(() => document.querySelector('video')?.videoWidth > 0)
+  await v.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext()
+      const voice = ctx.createOscillator()
+      const gain = ctx.createGain()
+      gain.gain.value = 0.02
+      voice.frequency.value = 1250
+      const destination = ctx.createMediaStreamDestination()
+      voice.connect(gain).connect(destination)
+      voice.start()
+      return destination.stream
+    }
+  })
+  await v.getByRole('button', { name: 'Turn on microphone' }).click()
+  await host.getByRole('button', { name: 'Stream settings' }).click()
+  await expect
+    .poll(() => host.getByLabel('Incoming voices').evaluate((m) => m.value))
+    .toBeGreaterThan(0.05)
+  await host.keyboard.press('Escape')
   const audio = await v.locator('video').evaluate(async (video) => {
     const ctx = new AudioContext()
     const analyser = ctx.createAnalyser()
@@ -60,13 +79,31 @@ try {
       analyser.getFloatTimeDomainData(data)
       if (Math.max(...data) > 0.003) break
     }
-    const result = { playing: !video.muted && !video.paused, peak: Math.max(...data) }
+    const result = {
+      playing: !video.muted && !video.paused,
+      peak: Math.max(...data),
+      movie: -120,
+      echo: -120,
+    }
+    const bins = new Float32Array(analyser.frequencyBinCount)
+    for (let n = 0; n < 12; n++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      analyser.getFloatFrequencyData(bins)
+      const peak = (hz) => {
+        const bin = Math.round((hz * analyser.fftSize) / ctx.sampleRate)
+        return Math.max(...bins.slice(bin - 2, bin + 3))
+      }
+      result.movie = Math.max(result.movie, peak(440))
+      result.echo = Math.max(result.echo, peak(1250))
+    }
     await ctx.close()
     return result
   })
   console.log('Viewer playback', audio)
   expect(audio.playing).toBe(true)
   expect(audio.peak).toBeGreaterThan(0.003)
+  expect(audio.movie).toBeGreaterThan(-65)
+  expect(audio.echo).toBeLessThan(audio.movie - 30)
   await host.getByText('End room').click()
   await host.getByText('End for everyone').click()
 } finally {

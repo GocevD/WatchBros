@@ -563,19 +563,14 @@ export class Room {
     }
     this.render()
   }
-  async share(systemWindow = false) {
+  async share() {
     if (this.selecting) return
     const original = this.media.screen
     this.selecting = true
     this.warning = ''
+    this.voice.resumePlayback()
     try {
-      await this.media.select(
-        this.s,
-        this.stop,
-        this.publish,
-        () => !this.ended && this.selecting,
-        systemWindow,
-      )
+      await this.media.select(this.s, this.stop, this.publish, () => !this.ended && this.selecting)
       if (!this.ended) this.publish()
     } catch (e) {
       if (this.media.screen !== original) this.stop()
@@ -583,7 +578,15 @@ export class Room {
       this.error(e)
     } finally {
       this.selecting = false
+      if (!this.ended) this.voice.resumePlayback()
     }
+  }
+  confirmAudio(allow: boolean) {
+    if (!this.media.confirmWindow) return
+    this.media.confirmWindow = false
+    if (!allow) this.media.screen?.getAudioTracks().forEach((t) => t.stop())
+    this.media.levels(this.s)
+    this.publish()
   }
   stop = () => {
     this.selecting = false

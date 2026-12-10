@@ -11,6 +11,8 @@ declare global {
     sockets: WebSocket[]
     activeIntervals: Set<number>
     fail: boolean
+    surface?: string
+    picker?: DisplayMediaStreamOptions
   }
 }
 const errors: string[] = []
@@ -55,7 +57,8 @@ async function observe(p: Page) {
         window.sockets.push(this)
       }
     }
-    navigator.mediaDevices.getDisplayMedia = async () => {
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      window.picker = options
       if (window.fail) throw new DOMException('denied', 'NotAllowedError')
       const canvas = document.createElement('canvas')
       canvas.width = 1280
@@ -71,6 +74,10 @@ async function observe(p: Page) {
       }
       draw()
       const stream = canvas.captureStream(30)
+      const video = stream.getVideoTracks()[0]
+      const settings = video.getSettings.bind(video)
+      const displaySurface = window.surface ?? 'browser'
+      video.getSettings = () => ({ ...settings(), displaySurface })
       const sound = new AudioContext()
       const tone = sound.createOscillator(),
         out = sound.createMediaStreamDestination()
@@ -632,6 +639,56 @@ test('room voice works both ways without self-monitoring and is independent of s
     await first.close()
     await second.close()
   }
+})
+test('window capture isolates audio, retries stay scoped and desktop sound requires opt-in', async ({
+  page: p,
+  browser,
+}) => {
+  errors.length = 0
+  await observe(p)
+  await p.goto('./')
+  await click(p, 'Create room')
+  await expect(p.getByLabel('Audio source')).toHaveValue('app')
+  await p.screenshot({ path: 'test-results/app-share.png' })
+  const v = await join(browser, await invite(p), 'Jo')
+  await approve(p)
+  await p.evaluate(() => {
+    window.surface = 'monitor'
+  })
+  await click(p, 'Share screen')
+  await expect(p.getByText(/No audio track/)).toBeVisible()
+  expect(await p.evaluate(() => window.captured.find((t) => t.kind === 'audio')?.readyState)).toBe(
+    'ended',
+  )
+  await p.evaluate(() => {
+    window.surface = 'window'
+  })
+  await p.locator('.audio-notice button').first().click()
+  await expect(p.getByText('Share app audio')).toBeVisible()
+  expect(await p.evaluate(() => window.picker)).toMatchObject({
+    systemAudio: 'exclude',
+    windowAudio: 'window',
+    audio: { restrictOwnAudio: true, suppressLocalAudioPlayback: false },
+  })
+  expect(await p.evaluate(() => window.pcs[0].getTransceivers()[1].sender.track)).toBeNull()
+  await p.screenshot({ path: 'test-results/app-confirm.png' })
+  await click(p, 'Share app audio')
+  await expect.poll(() => media(v)).toBe(true)
+  await click(p, 'Stream settings')
+  await p.getByLabel('Audio on next share').selectOption('system')
+  await click(p, 'Close')
+  await p.evaluate(() => {
+    window.surface = 'monitor'
+  })
+  await click(p, 'Switch screen')
+  await expect
+    .poll(() => p.evaluate(() => window.picker))
+    .toMatchObject({ systemAudio: 'include', windowAudio: 'system' })
+  await expect.poll(() => media(v)).toBe(true)
+  await click(p, 'End room')
+  await click(p, 'End for everyone')
+  await v.close()
+  expect(errors).toEqual([])
 })
 test('missing audio offers a new picker, keeps the viewer and recovers sound', async ({
   page: p,

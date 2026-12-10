@@ -37,7 +37,18 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import { Room } from './room'
 import { invitation } from './signal'
-import { Modal, Guide, CopyLink, SettingsPanel, People, Stats, clock, health } from './panels'
+import {
+  Modal,
+  Guide,
+  CopyLink,
+  SettingsPanel,
+  People,
+  Stats,
+  clock,
+  health,
+  AudioSource,
+  LevelMeter,
+} from './panels'
 
 const supported = !!(window.isSecureContext && window.crypto?.subtle && window.RTCPeerConnection)
 const canShare = supported && !!window.AudioContext && !!navigator.mediaDevices?.getDisplayMedia
@@ -103,19 +114,6 @@ function VoiceControls({ r }: { r: Room }) {
   )
 }
 function AudioMeter({ r }: { r: Room }) {
-  const ref = useRef<HTMLMeterElement>(null)
-  const analyser = r.media.analyser
-  useEffect(() => {
-    if (!analyser) return
-    const data = new Float32Array(analyser.fftSize)
-    const timer = window.setInterval(() => {
-      analyser.getFloatTimeDomainData(data)
-      let peak = 0
-      for (const x of data) peak = Math.max(peak, Math.abs(x))
-      if (ref.current) ref.current.value = Math.sqrt(peak)
-    }, 100)
-    return () => clearInterval(timer)
-  }, [analyser])
   if (!r.live)
     return (
       <div className="status preview">
@@ -123,11 +121,11 @@ function AudioMeter({ r }: { r: Room }) {
         Host preview
       </div>
     )
-  if (!r.media.system) return <small className="preview">Video only</small>
+  if (!r.media.audio) return <small className="preview">Video only</small>
   return (
     <div className="status preview">
       {r.media.muted || !r.s.system ? 'Sound muted' : 'Shared audio'}
-      <meter aria-label="Shared audio level" ref={ref} min={0} max={1} value={0} />
+      <LevelMeter label="Shared audio level" analyser={r.media.analyser} />
     </div>
   )
 }
@@ -353,12 +351,15 @@ function Player({
           </p>
           {r.host && !r.live && (
             <>
+              <AudioSource r={r} />
               <button className="primary big" onClick={() => void r.share()}>
                 <MonitorUp />
                 Share screen
               </button>
               <small>
-                Choose Entire Screen and turn on “Share system audio”, or share a tab with audio.
+                {r.media.source === 'app'
+                  ? 'Pick the player window or tab and enable app or tab audio.'
+                  : 'System audio may include notifications and sound from other apps.'}
               </small>
             </>
           )}
@@ -580,15 +581,36 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
           <button onClick={() => open('Viewers')}>Review</button>
         </div>
       )}
+      {r.host && r.live && m.confirmWindow && (
+        <div className="notice audio-notice">
+          <VolumeX />
+          <span>
+            Window sound is off. Did the picker offer app or window audio? If it said system audio, keep
+            it off.
+          </span>
+          <button className="primary" onClick={() => r.confirmAudio(true)}>
+            Share app audio
+          </button>
+          <button
+            onClick={() => {
+              dismiss(m.screen)
+              r.confirmAudio(false)
+            }}
+          >
+            Keep off
+          </button>
+        </div>
+      )}
       {r.host && r.live && !m.system && dismissed !== m.screen && (
         <div className="notice audio-notice">
           <VolumeX />
           <span>
-            No audio track. Choose <strong>Entire Screen</strong> and enable{' '}
-            <strong>Share system audio</strong>, or choose a tab with audio. System audio includes other
-            apps.
+            No audio track.{' '}
+            {m.source === 'app'
+              ? 'Choose a window or tab and enable app or tab audio if offered.'
+              : 'Choose Entire Screen and enable Share system audio. Other apps may be heard.'}
           </span>
-          <button onClick={() => void r.share(true)}>Retry with audio</button>
+          <button onClick={() => void r.share()}>Retry with audio</button>
           <Button name="Continue without sound" action={() => dismiss(m.screen)}>
             <X />
           </Button>
@@ -615,15 +637,18 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
                 <>
                   <Button
                     name={
-                      !m.system
-                        ? 'Retry with audio'
-                        : m.muted
-                          ? 'Unmute shared audio'
-                          : 'Mute shared audio'
+                      m.confirmWindow
+                        ? 'Confirm app audio above'
+                        : !m.system
+                          ? 'Retry with audio'
+                          : m.muted
+                            ? 'Unmute shared audio'
+                            : 'Mute shared audio'
                     }
+                    disabled={m.confirmWindow}
                     action={() => {
                       if (!m.system) {
-                        void r.share(true)
+                        void r.share()
                         return
                       }
                       m.muted = !m.muted

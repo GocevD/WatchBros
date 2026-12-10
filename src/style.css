@@ -414,7 +414,18 @@ em {
   font-size: 1.8rem;
 }
 .empty p {
-  margin: 10px 0 24px;
+  margin: 10px 0 8px;
+}
+.source-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.empty .source-choice {
+  margin: 8px 0 20px;
+}
+.empty > * {
+  flex-shrink: 0;
 }
 .empty small {
   margin-top: 16px;

@@ -26,7 +26,11 @@ After approval, **Mic off** turns on your microphone with permission. **Mic on**
 
 The host receives each viewer's microphone on a separate WebRTC audio channel. The host browser mixes voices for each listener, excluding that listener's own microphone. Voice uses a separate 40 kbps target per outgoing connection. All approved participants can hear a live mic. Use headphones to avoid acoustic feedback.
 
-For Windows desktop sound, choose **Entire Screen** in Chrome or Edge and enable **Share system audio** in the picker. This can include notifications and other applications. For a single browser tab, choose the tab and enable tab audio instead. Vesper requests exclusion of its own audio where supported. If people hear themselves, share just the source tab. When the browser supplies no sound track, **Retry with audio** reopens the picker without removing viewers. The desktop host meter measures the captured signal. Play something on the source to check it.
+**App or tab** is the default for every new room. For a desktop player such as VLC, select the player window in the browser picker and enable application or window audio. Only click **Share app audio** in Vesper if the picker explicitly offered that option. Some browsers offer system sound for windows, so choose **Keep off** if unsure. For a browser movie, select the individual tab and enable tab audio. The app requests exclusion of its own audio where supported. Use headphones to prevent speaker sound from reaching your microphone.
+
+To share sound from the whole computer, select **System audio** before sharing, then choose **Entire Screen** and enable system sound in the browser. This can include voice chat, notifications and other apps. During a stream, change **Settings → Audio on next share** and use **Switch screen** to open the picker again. **Retry with audio** respects the selected source.
+
+If you lose incoming voices, check the headphones button. Open **Settings → Audio** and watch **Incoming voices** while your friend speaks. If the meter moves, use **Restore voice playback** to switch the local output path without interrupting the stream. Press again to return to the default. If the meter stays flat, check the other person's microphone and the connection.
 
 ## Publish on GitHub Pages
 

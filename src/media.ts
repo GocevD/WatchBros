@@ -76,6 +76,8 @@ export function opus(sdp: string, stereo: boolean, bitrate: number) {
 export const stop = (stream?: MediaStream) => stream?.getTracks().forEach((t) => t.stop())
 export class Capture {
   screen?: MediaStream
+  source: 'app' | 'system' = 'app'
+  confirmWindow = false
   analyser?: AnalyserNode
   private input?: MediaStreamAudioSourceNode
   private unity = true
@@ -92,23 +94,18 @@ export class Capture {
     return this.screen?.getAudioTracks().some((t) => t.readyState === 'live') || false
   }
   get audio() {
-    if (!this.system) return undefined
+    if (!this.system || this.confirmWindow) return undefined
     return this.unity ? this.screen?.getAudioTracks()[0] : this.mix?.stream.getAudioTracks()[0]
   }
   resume() {
     void this.context?.resume().catch(() => {})
   }
-  async select(
-    s: Settings,
-    ended: () => void,
-    changed: () => void,
-    active: () => boolean,
-    systemWindow = false,
-  ) {
+  async select(s: Settings, ended: () => void, changed: () => void, active: () => boolean) {
+    const app = this.source === 'app'
     this.context ??= new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
     this.resume()
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: s.fps, max: 60 } },
+      video: { displaySurface: app ? 'window' : 'monitor', frameRate: { ideal: s.fps, max: 60 } },
       audio: {
         channelCount: 2,
         restrictOwnAudio: true,
@@ -117,8 +114,8 @@ export class Capture {
         noiseSuppression: false,
         autoGainControl: false,
       },
-      systemAudio: 'include',
-      windowAudio: systemWindow ? 'system' : 'window',
+      systemAudio: app ? 'exclude' : 'include',
+      windowAudio: app ? 'window' : 'system',
       surfaceSwitching: 'include',
       selfBrowserSurface: 'exclude',
     } as DisplayMediaStreamOptions)
@@ -126,6 +123,17 @@ export class Capture {
       stop(stream)
       return
     }
+    const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface
+    // Picker preferences are hints. Never forward desktop or unidentified
+    // audio in app mode. Some browsers offer system audio even for a window.
+    if (app && surface !== 'browser' && surface !== 'window') {
+      for (const track of stream.getAudioTracks()) {
+        track.stop()
+        stream.removeTrack(track)
+      }
+    }
+    this.confirmWindow = app && surface === 'window' && !!stream.getAudioTracks().length
+    if (this.confirmWindow) stream.getAudioTracks().forEach((t) => (t.enabled = false))
     stop(this.screen)
     this.screen = stream
     this.paused = false
@@ -143,7 +151,11 @@ export class Capture {
       this.input.connect(this.analyser)
       this.systemGain = this.context.createGain()
       this.input.connect(this.systemGain).connect(this.mix)
-      track.onended = changed
+      track.onended = () => {
+        if (this.screen !== stream) return
+        this.confirmWindow = false
+        changed()
+      }
     }
     await this.configure(s)
   }
@@ -151,7 +163,7 @@ export class Capture {
     // Avoid an unnecessary audio processing hop at full volume.
     this.unity = s.system === 100
     const track = this.screen?.getAudioTracks()[0]
-    if (track) track.enabled = !this.muted && s.system > 0
+    if (track) track.enabled = !this.confirmWindow && !this.muted && s.system > 0
     if (this.systemGain) this.systemGain.gain.value = this.muted ? 0 : s.system / 100
   }
   async configure(s: Settings) {
@@ -168,6 +180,7 @@ export class Capture {
     }
   }
   clear() {
+    this.confirmWindow = false
     stop(this.screen)
     stop(this.mix?.stream)
     void this.context?.close()

@@ -71,8 +71,8 @@ export function Guide() {
         <MonitorUp /> Choose what to share
       </h3>
       <p>
-        Use desktop Chrome or Edge for the most options. Pick a screen, window or tab, then enable audio
-        in the browser picker if offered.
+        For a movie, choose the player window or browser tab and enable app or tab audio in the picker.
+        System audio can include notifications and other apps.
       </p>
       <h3>
         <Headphones /> Watch together
@@ -179,6 +179,54 @@ export function People({ r }: { r: Room }) {
     </>
   )
 }
+export function AudioSource({ r }: { r: Room }) {
+  return (
+    <label className="source-choice">
+      {r.live ? 'Audio on next share' : 'Audio source'}
+      <select
+        value={r.media.source}
+        onChange={(e) => {
+          r.media.source = e.target.value === 'system' ? 'system' : 'app'
+          r.render()
+        }}
+      >
+        <option value="app">App or tab</option>
+        <option value="system">System audio</option>
+      </select>
+    </label>
+  )
+}
+export function LevelMeter({ label, analyser }: { label: string; analyser?: AnalyserNode }) {
+  const meter = useRef<HTMLMeterElement>(null)
+  useEffect(() => {
+    if (!analyser) return
+    const data = new Float32Array(analyser.fftSize)
+    const timer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(data)
+      let peak = 0
+      for (const sample of data) peak = Math.max(peak, Math.abs(sample))
+      if (meter.current) meter.current.value = Math.sqrt(peak)
+    }, 100)
+    return () => clearInterval(timer)
+  }, [analyser])
+  return <meter ref={meter} aria-label={label} min={0} max={1} value={0} />
+}
+function VoicePlayback({ r }: { r: Room }) {
+  return (
+    <>
+      <div className="row">
+        Incoming voices <LevelMeter label="Incoming voices" analyser={r.voice.incoming} />
+      </div>
+      <p>If the meter moves but you hear nothing, switch playback without interrupting the stream.</p>
+      <button className="wide" onClick={() => r.voice.restore()}>
+        Restore voice playback
+      </button>
+      {r.voice.alternateOutput && (
+        <p role="status">Using alternate voice playback. Press again to switch back.</p>
+      )}
+    </>
+  )
+}
 export function SettingsPanel({ r }: { r: Room }) {
   const s = r.s
   const [pass, set] = useState('')
@@ -237,6 +285,8 @@ export function SettingsPanel({ r }: { r: Room }) {
       <h3>
         <Headphones /> Audio
       </h3>
+      <AudioSource r={r} />
+      {r.live && <p>Use Switch screen to apply a new audio source.</p>}
       {select('Opus bitrate', 'audio', [64, 96, 128, 160, 192, 256, 320], ' kbps')}
       <label>
         Stereo
@@ -248,6 +298,7 @@ export function SettingsPanel({ r }: { r: Room }) {
       </label>
       {range('Shared audio', 'system', 0, 100, '%')}
       {range('Microphone', 'mic', 0, 100, '%')}
+      <VoicePlayback r={r} />
       <hr />
       <h3>
         <Radio /> Network

@@ -9,6 +9,8 @@ export class VoiceChat {
   private local?: MediaStreamAudioSourceNode
   private gain?: GainNode
   private inputs = new Map<string, MediaStreamAudioSourceNode>()
+  incoming?: AnalyserNode
+  private speakers?: GainNode
   private outputs = new Map<string, MediaStreamAudioDestinationNode>()
   private generation = 0
   mic?: MediaStream
@@ -21,20 +23,42 @@ export class VoiceChat {
   get blocked() {
     return this.paused.size > 0 || (!!this.context && this.context.state !== 'running')
   }
+  get alternateOutput() {
+    return !!this.speakers
+  }
   start() {
     if (!window.AudioContext) return
     const ctx = (this.context ??= new AudioContext({ latencyHint: 'interactive' }))
+    this.incoming ??= ctx.createAnalyser()
     ctx.onstatechange = this.changed
     void ctx.resume().catch(this.changed)
   }
   listen() {
-    if (this.blocked) {
-      this.muted = false
-      this.start()
-    } else this.muted = !this.muted
+    this.muted = !this.blocked && !this.muted
+    this.resumePlayback()
+  }
+  // Offer a second local playback path if the browser's media player goes
+  // silent during capture. Never route this bus into a viewer's mix.
+  restore() {
+    this.start()
+    if (!this.context || !this.incoming) return
+    this.muted = false
+    if (this.speakers) {
+      this.incoming.disconnect(this.speakers)
+      this.speakers.disconnect()
+      this.speakers = undefined
+    } else {
+      this.speakers = this.context.createGain()
+      this.incoming.connect(this.speakers).connect(this.context.destination)
+    }
+    this.resumePlayback()
+  }
+  resumePlayback() {
+    if (this.context && this.context.state !== 'running') this.start()
+    if (this.speakers) this.speakers.gain.value = this.muted ? 0 : 1
     for (const player of this.players.values()) {
-      player.muted = this.muted
-      if (!this.muted) this.play(player)
+      player.muted = this.muted || !!this.speakers
+      if (player.paused || this.paused.has(player)) this.play(player)
     }
     this.changed()
   }
@@ -55,6 +79,7 @@ export class VoiceChat {
   private releasePlayer(id: string) {
     const player = this.players.get(id)
     if (!player) return
+    player.onpause = null
     player.pause()
     player.srcObject = null
     this.players.delete(id)
@@ -65,13 +90,20 @@ export class VoiceChat {
     this.releasePlayer(id)
     // Chromium needs a media element pulling remote WebRTC audio for Web Audio mixing.
     const player = new Audio()
+    player.onpause = () => {
+      if (player.srcObject && player.paused && !this.muted) {
+        this.paused.add(player)
+        this.changed()
+      }
+    }
     player.srcObject = new MediaStream([track])
-    player.muted = this.muted
+    player.muted = this.muted || !!this.speakers
     this.players.set(id, player)
     this.play(player)
     this.inputs.get(id)?.disconnect()
     const source = this.context.createMediaStreamSource(new MediaStream([track]))
     this.inputs.set(id, source)
+    if (this.incoming) source.connect(this.incoming)
 
     if (this.host) for (const [other, out] of this.outputs) if (other !== id) source.connect(out)
   }
@@ -173,5 +205,6 @@ export class VoiceChat {
       void this.context.close()
     }
     this.context = undefined
+    this.speakers = this.incoming = undefined
   }
 }
