@@ -16,8 +16,16 @@ Open [localhost:5173](http://localhost:5173/) or the URL Vite prints. In other s
 1. In desktop Chrome or Edge, select **Create room**. Open **Stream settings** and set your total upload budget. The app remembers quality and gain choices on this origin.
 2. Choose **Copy invite** and share the whole link privately. Review each request in **Viewers**. Anyone can type a friend's name, so confirm who requested access. Lock the room once everyone is in.
 3. Choose **Share screen**. Select a display, window or tab and enable sound in the browser picker. For a movie in a browser, sharing that tab with tab audio usually avoids capturing unrelated sounds. The preview is always muted. Microphone capture requires a separate click and permission.
-4. Viewers enter a name and request admission. Use **M** or the speaker icon to hear audio. **↑ / ↓** adjust volume, **F** toggles fullscreen, **T** toggles theater and **Esc** exits theater. The three-dot menu includes original size, fit and picture-in-picture where supported.
-5. **Pause video** keeps sound running. The speaker button mutes shared sound independently of the mic. **Switch screen** keeps the room open. **Stop sharing** releases display, microphone and the audio mixer. **End room** also disconnects viewers. Keep the host tab open. Reloading it destroys the room.
+4. Viewers enter a name and request admission. Shared sound starts automatically where allowed. Otherwise choose **Tap to play with sound**. **M** toggles stream sound, **↑ / ↓** adjust volume, **F** toggles fullscreen, **T** toggles theater and **Esc** exits theater. The three-dot menu includes original size, fit and picture-in-picture where supported.
+5. **Pause video** keeps sound running. **Switch screen** keeps the room open. **Stop sharing** releases the host's display, shared sound and mic. The voice room stays open and viewer mics can remain on. **End room** disconnects everyone. Keep the host tab open. Reloading it destroys the room.
+
+## Voice chat and shared audio
+
+After approval, **Mic off** turns on your microphone with permission. **Mic on** stops capture. The headphones button controls the voices you hear. The speaker controls the sound of the shared screen. These controls are independent. Everyone starts with their mic off and can talk before sharing begins.
+
+The host receives each viewer's microphone on a separate WebRTC audio channel. The host browser mixes voices for each listener, excluding that listener's own microphone. Voice uses a separate 40 kbps target per outgoing connection. All approved participants can hear a live mic. Use headphones to avoid acoustic feedback.
+
+For Windows desktop sound, choose **Entire Screen** in Chrome or Edge and enable **Share system audio** in the picker. This can include notifications and other applications. For a single browser tab, choose the tab and enable tab audio instead. Vesper requests exclusion of its own audio where supported. If people hear themselves, share just the source tab. When the browser supplies no sound track, **Retry with audio** reopens the picker without removing viewers. The desktop host meter measures the captured signal. Play something on the source to check it.
 
 ## Publish on GitHub Pages
 
@@ -92,7 +100,8 @@ Metrics are sampled every 1.5 seconds. Click a viewer in **Diagnostics** for tha
 | Symptom | What to check |
 |---|---|
 | No picker or permission denied | Use a desktop browser over HTTPS or localhost, allow screen recording in OS policy and click Share screen again. Protected video may appear black. |
-| Silent stream | Unmute the player. Reselect the source with audio enabled. Check the host speaker control and mixer gains. A tab, window and full display may offer different audio choices. System audio depends on browser and OS. |
+| Silent stream | Check the host meter, then the shared audio slider, speaker and viewer volume. If no audio track was granted, choose Retry with audio. Windows, tabs and displays may offer different audio options. |
+| Missing voices | Check the microphone permission and headphones button. If the room predates voice chat, refresh the site on all devices and start a new room. |
 | No request reaches host | Make sure the complete current link, including the fragment, was copied. Check lock state and room capacity. On filtered networks use the Worker for signaling. |
 | Connecting or reconnecting | Keep both tabs open. Signaling retries with backoff and media retries with an ICE restart. Try another network or enable TURN. A viewer without a reachable host and media connection times out after about 90 seconds. |
 | Firefox ICE error | Inspect about:webrtc and try a standalone [trickle ICE test](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/). If no local candidates are available, check browser and OS network policy or use another browser. |
@@ -117,5 +126,7 @@ npm.cmd test
 The Playwright suite builds a separate production client at `/WatchBros/`, starts Wrangler locally on port 8799 and Vite preview on 4173, and uses independent browser contexts. Synthetic canvas and tone tracks replace physical capture. The tests check decoded frames, nonzero audio energy, sender parameters, playback controls, room access, removal, expired links, switching, five concurrent viewers, signaling interruption, an injected ICE failure notification followed by real renegotiation, and cleanup. A native Firefox test uses Puppeteer with the installed Windows browser or `FIREFOX_PATH`. It skips when the executable is missing or a standalone connection cannot gather any candidates.
 
 With the dev server running, `npm run screens` writes responsive screenshots and `npm run test:cloud` exercises the default signaling path with two local peers and a generated canvas. Both can contact PeerJS Cloud. For a relay-only test set `TURN_TEST_URL`, `TURN_TEST_USERNAME` and `TURN_TEST_PASSWORD` in the test shell to disposable credentials for your test server and run `npm test -- -g relay-only`. That case intercepts credential issuance locally and requires a real TURN candidate pair with received media. It does not exercise Cloudflare billing or hosted key issuance.
+
+With the dev server running, `npm run test:tab` captures a generated test tab through Chromium's native display picker automation and measures its tone on the receiving side. It may play a quiet tone. The main suite also checks synthetic microphone signals between the host and two viewers, self-exclusion, permission denial, muting and audio recovery after a video-only selection.
 
 A real-network acceptance check still needs friends on separate networks. Verify sound with the actual Windows picker, test a restrictive network with TURN, inspect GPU use, and compare timecoded video on host and viewer in a single high-frame-rate camera shot to estimate glass-to-glass delay.

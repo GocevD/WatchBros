@@ -8,7 +8,7 @@ export const defaults = {
   mode: 'Balanced',
   hint: 'Detail',
   stereo: true,
-  system: 90,
+  system: 100,
   mic: 75,
 }
 export type Settings = typeof defaults
@@ -76,11 +76,13 @@ export function opus(sdp: string, stereo: boolean, bitrate: number) {
 export const stop = (stream?: MediaStream) => stream?.getTracks().forEach((t) => t.stop())
 export class Capture {
   screen?: MediaStream
-  mic?: MediaStream
+  analyser?: AnalyserNode
+  private input?: MediaStreamAudioSourceNode
+  private unity = true
   context?: AudioContext
   mix?: MediaStreamAudioDestinationNode
   systemGain?: GainNode
-  micGain?: GainNode
+
   paused = false
   muted = false
   get video() {
@@ -90,25 +92,33 @@ export class Capture {
     return this.screen?.getAudioTracks().some((t) => t.readyState === 'live') || false
   }
   get audio() {
-    return this.system || this.mic ? this.mix?.stream.getAudioTracks()[0] : undefined
+    if (!this.system) return undefined
+    return this.unity ? this.screen?.getAudioTracks()[0] : this.mix?.stream.getAudioTracks()[0]
   }
-  private source(stream: MediaStream) {
-    const ctx = this.context!
-    const gain = ctx.createGain()
-    ctx.createMediaStreamSource(stream).connect(gain).connect(this.mix!)
-    return gain
+  resume() {
+    void this.context?.resume().catch(() => {})
   }
-  async select(s: Settings, ended: () => void, changed: () => void, active: () => boolean) {
+  async select(
+    s: Settings,
+    ended: () => void,
+    changed: () => void,
+    active: () => boolean,
+    systemWindow = false,
+  ) {
+    this.context ??= new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
+    this.resume()
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: s.fps, max: 60 } },
       audio: {
         channelCount: 2,
+        restrictOwnAudio: true,
+        suppressLocalAudioPlayback: false,
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
       },
       systemAudio: 'include',
-      windowAudio: 'window',
+      windowAudio: systemWindow ? 'system' : 'window',
       surfaceSwitching: 'include',
       selfBrowserSurface: 'exclude',
     } as DisplayMediaStreamOptions)
@@ -120,56 +130,29 @@ export class Capture {
     this.screen = stream
     this.paused = false
     this.video!.onended = ended
+    this.input?.disconnect()
     this.systemGain?.disconnect()
-    this.systemGain = undefined
-    this.context ??= new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
+    this.analyser = this.input = this.systemGain = undefined
     this.mix ??= this.context.createMediaStreamDestination()
-    void this.context.resume()
+    this.resume()
     if (this.system) {
-      this.systemGain = this.source(stream)
-      stream.getAudioTracks()[0].onended = changed
+      const track = stream.getAudioTracks()[0]
+      this.input = this.context.createMediaStreamSource(new MediaStream([track]))
+      this.analyser = this.context.createAnalyser()
+      this.analyser.fftSize = 1024
+      this.input.connect(this.analyser)
+      this.systemGain = this.context.createGain()
+      this.input.connect(this.systemGain).connect(this.mix)
+      track.onended = changed
     }
     await this.configure(s)
   }
-  private requesting = false
-  async microphone(s: Settings, changed: () => void) {
-    if (this.requesting) return
-    this.requesting = true
-    try {
-      await this.toggleMic(s, changed)
-    } finally {
-      this.requesting = false
-    }
-  }
-  private async toggleMic(s: Settings, changed: () => void) {
-    if (this.mic) {
-      stop(this.mic)
-      this.mic = undefined
-      this.micGain?.disconnect()
-      this.micGain = undefined
-    } else {
-      const ctx = this.context
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      })
-      if (!ctx || ctx !== this.context || !this.video) {
-        stop(mic)
-        return
-      }
-      this.mic = mic
-      this.micGain = this.source(mic)
-      mic.getAudioTracks()[0].onended = () => {
-        this.mic = undefined
-        this.micGain?.disconnect()
-        changed()
-      }
-      this.levels(s)
-    }
-    changed()
-  }
   levels(s: Settings) {
+    // Avoid an unnecessary audio processing hop at full volume.
+    this.unity = s.system === 100
+    const track = this.screen?.getAudioTracks()[0]
+    if (track) track.enabled = !this.muted && s.system > 0
     if (this.systemGain) this.systemGain.gain.value = this.muted ? 0 : s.system / 100
-    if (this.micGain) this.micGain.gain.value = s.mic / 100
   }
   async configure(s: Settings) {
     this.levels(s)
@@ -186,16 +169,15 @@ export class Capture {
   }
   clear() {
     stop(this.screen)
-    stop(this.mic)
     stop(this.mix?.stream)
     void this.context?.close()
-    this.screen = this.mic = this.mix = this.context = this.systemGain = this.micGain = undefined
+    this.screen = this.mix = this.context = this.systemGain = this.analyser = this.input = undefined
     this.paused = false
     this.muted = false
   }
 }
 export function limit(s: Settings, count: number) {
-  return Math.min(s.video, (s.upload * 0.9) / Math.max(1, count) - audioLimit(s, count) / 1000)
+  return Math.min(s.video, (s.upload * 0.9) / Math.max(1, count) - (audioLimit(s, count) + 40) / 1000)
 }
 export function audioLimit(s: Settings, count: number) {
   return Math.min(s.audio, Math.floor((s.upload * 250) / Math.max(1, count)))

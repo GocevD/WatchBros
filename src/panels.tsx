@@ -14,6 +14,7 @@ import {
   Radio,
   MonitorUp,
   Headphones,
+  Mic,
 } from 'lucide-react'
 import { codecs, type Settings } from './media'
 import { endpoint } from './signal'
@@ -77,8 +78,9 @@ export function Guide() {
         <Headphones /> Watch together
       </h3>
       <p>
-        Use headphones with a mic. Viewers can press M to mute, F for fullscreen, T for theater and ↑ or
-        ↓ for volume.
+        Click Mic off to talk to everyone. The headphones button controls voices. Use headphones and
+        share a tab to avoid echo. Press M to mute the stream, F for fullscreen, T for theater and ↑ or ↓
+        for volume.
       </p>
       <h3>
         <ShieldCheck /> Keep the link private
@@ -138,6 +140,7 @@ export function People({ r }: { r: Room }) {
       {[...r.links].map(([id, l]) => (
         <div className="person" key={id}>
           <bdi>{l.name}</bdi>
+          {l.speaking && <Mic aria-label="Microphone on" />}
           <small>{l.pc.connectionState}</small>
           <button
             className="icon danger"

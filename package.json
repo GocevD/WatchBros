@@ -14,7 +14,8 @@
     "worker:deploy": "wrangler deploy --config worker/wrangler.jsonc",
     "test:serve": "vite build --outDir .test-dist && vite preview --outDir .test-dist --base /WatchBros/ --port 4173 --strictPort",
     "test:cloud": "node tests/cloud.mjs",
-    "screens": "node tests/screens.mjs"
+    "screens": "node tests/screens.mjs",
+    "test:tab": "node tests/tab-audio.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

@@ -109,7 +109,7 @@ async function media(v: Page) {
     if (!pc) return false
     const rows = Array.from((await pc.getStats()).values()).filter((x) => x.type === 'inbound-rtp')
     const video = rows.find((x) => x.kind === 'video'),
-      audio = rows.find((x) => x.kind === 'audio')
+      audio = rows.find((x) => x.kind === 'audio' && x.mid === '1')
     return !!(
       video?.framesDecoded > 4 &&
       audio?.bytesReceived > 0 &&
@@ -146,7 +146,7 @@ test('production subpath, admission, real media, controls, recovery and cleanup'
   await click(p, 'Dismiss')
   await p.evaluate(() => (window.fail = false))
   await click(p, 'Share screen')
-  await click(v, 'Unmute (M)')
+  await expect(v.locator('video')).toHaveJSProperty('muted', false)
   await expect.poll(() => media(v)).toBe(true)
   await v.screenshot({ animations: 'disabled', path: 'test-results/player.png' })
   await v.keyboard.press('t')
@@ -171,6 +171,7 @@ test('production subpath, admission, real media, controls, recovery and cleanup'
       p.evaluate(() =>
         window.pcs[0]
           .getSenders()
+          .filter((_, i) => i < 2)
           .map((x) => x.getParameters().encodings[0].maxBitrate)
           .sort(),
       ),
@@ -203,7 +204,8 @@ test('production subpath, admission, real media, controls, recovery and cleanup'
   const audioLevel = () =>
     v.evaluate(async () => {
       const rows = Array.from((await window.pcs[0].getStats()).values())
-      return rows.find((x) => x.type === 'inbound-rtp' && x.kind === 'audio')?.audioLevel
+      return rows.find((x) => x.type === 'inbound-rtp' && x.kind === 'audio' && x.mid === '1')
+        ?.audioLevel
     })
   await expect.poll(audioLevel).toBeLessThan(0.01)
   await click(p, 'Unmute shared audio')
@@ -216,7 +218,7 @@ test('production subpath, admission, real media, controls, recovery and cleanup'
     .toBe(true)
   const v2 = await join(browser, link, 'Sam')
   await approve(p)
-  await click(v2, 'Unmute (M)')
+  await expect(v2.locator('video')).toHaveJSProperty('muted', false)
   await expect.poll(() => media(v2)).toBe(true)
   await click(p, 'Diagnostics')
   await expect(p.getByText('Direct', { exact: true })).toBeVisible()
@@ -272,7 +274,7 @@ test('production subpath, admission, real media, controls, recovery and cleanup'
   await click(p, 'Close')
   const last = await join(browser, await invite(p), 'Lee')
   await approve(p)
-  await click(last, 'Unmute (M)')
+  await expect(last.locator('video')).toHaveJSProperty('muted', false)
   await expect.poll(() => media(last)).toBe(true)
   await click(p, 'End room')
   await click(p, 'End for everyone')
@@ -401,7 +403,7 @@ test('five simultaneous peers, capacity limit and host shutdown', async ({ page:
       const v = await join(browser, url, 'Friend ' + i)
       viewers.push(v)
       await approve(p)
-      await click(v, 'Unmute (M)')
+      await expect(v.locator('video')).toHaveJSProperty('muted', false)
     }
     await expect
       .poll(async () => Promise.all(viewers.map(media)), { timeout: 30000 })
@@ -459,7 +461,7 @@ if (process.env.TURN_TEST_URL)
     await v.getByLabel('Display name').fill('Relay test')
     await click(v, 'Request to join')
     await approve(p)
-    await click(v, 'Unmute (M)')
+    await expect(v.locator('video')).toHaveJSProperty('muted', false)
     await expect.poll(() => media(v)).toBe(true)
     await click(p, 'Diagnostics')
     await expect(p.getByText('Relayed', { exact: true })).toBeVisible()
@@ -469,3 +471,153 @@ if (process.env.TURN_TEST_URL)
     await v.close()
     expect(errors).toEqual([])
   })
+
+test('room voice works both ways without self-monitoring and is independent of shared sound', async ({
+  page: p,
+  browser,
+}) => {
+  errors.length = 0
+  await observe(p)
+  await p.goto('./')
+  await click(p, 'Create room')
+  const url = await invite(p)
+  const first = await join(browser, url, 'Jane')
+  await expect(first.getByLabel('Turn on microphone')).toHaveCount(0)
+  await approve(p)
+  const second = await join(browser, url, 'Alex')
+  await approve(p)
+  const tone = async (page: Page, hz: number) =>
+    page.evaluate((hz) => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        if (!hz) throw new DOMException('No mic', 'NotAllowedError')
+        const sound = new AudioContext()
+        const oscillator = sound.createOscillator(),
+          output = sound.createMediaStreamDestination()
+        oscillator.frequency.value = hz
+        oscillator.connect(output)
+        oscillator.start()
+        window.captured.push(...output.stream.getTracks())
+        return output.stream
+      }
+    }, hz)
+  const level = async (page: Page, mid = '2', index = 0) =>
+    page.evaluate(
+      async ({ mid, index }) => {
+        const report = await window.pcs[index].getStats()
+        return (
+          Array.from(report.values()).find((x) => x.type === 'inbound-rtp' && x.mid === mid)
+            ?.audioLevel ?? 0
+        )
+      },
+      { mid, index },
+    )
+  try {
+    await expect(first.getByLabel('Turn on microphone')).toBeEnabled()
+    expect(await first.evaluate(() => window.captured.length)).toBe(0)
+    await tone(first, 0)
+    await click(first, 'Turn on microphone')
+    await expect(first.getByRole('alert')).toContainText('Microphone access denied')
+    await tone(first, 520)
+    await click(first, 'Turn on microphone')
+    await expect.poll(() => level(p)).toBeGreaterThan(0.1)
+    await expect.poll(() => level(second)).toBeGreaterThan(0.1)
+    expect(await level(first)).toBeLessThan(0.01)
+    await click(p, 'Mute voice chat sound')
+    await click(p, 'Share screen')
+    await expect.poll(() => media(second)).toBe(true)
+    await expect.poll(() => level(first, '1')).toBeGreaterThan(0.1)
+    await expect
+      .poll(() => p.locator('meter').evaluate((m) => (m as HTMLMeterElement).value))
+      .toBeGreaterThan(0.1)
+    await click(p, 'Mute shared audio')
+    await expect.poll(() => level(first, '1')).toBeLessThan(0.01)
+    expect(await level(second)).toBeGreaterThan(0.1)
+    await click(p, 'Enable voice chat sound')
+    await click(p, 'Unmute shared audio')
+    await expect.poll(() => level(first, '1')).toBeGreaterThan(0.1)
+    await click(first, 'Turn off microphone')
+    await expect.poll(() => level(second)).toBeLessThan(0.01)
+    expect(await first.evaluate(() => window.captured.every((t) => t.readyState === 'ended'))).toBe(true)
+    await tone(p, 680)
+    await click(p, 'Turn on microphone')
+    await expect.poll(() => level(first)).toBeGreaterThan(0.1)
+    await expect.poll(() => level(second)).toBeGreaterThan(0.1)
+    await click(p, 'Turn off microphone')
+    await tone(second, 780)
+    await click(second, 'Turn on microphone')
+    await expect.poll(() => level(p, '2', 1)).toBeGreaterThan(0.1)
+    await expect.poll(() => level(first)).toBeGreaterThan(0.1)
+    await expect.poll(() => level(second)).toBeLessThan(0.01)
+    await second.setViewportSize({ width: 390, height: 844 })
+    await second.screenshot({ path: 'screenshots/voice-mobile.png', animations: 'disabled' })
+    await p.screenshot({ path: 'screenshots/voice-host.png', animations: 'disabled' })
+    await click(p, 'Viewers')
+    await click(p, 'Remove Alex')
+    await click(p, 'Close')
+    await expect
+      .poll(() => second.evaluate(() => window.captured.every((t) => t.readyState === 'ended')))
+      .toBe(true)
+    await expect.poll(() => level(first)).toBeLessThan(0.01)
+    await click(p, 'End room')
+    await click(p, 'End for everyone')
+    expect(errors).toEqual([])
+  } finally {
+    await first.close()
+    await second.close()
+  }
+})
+test('missing audio offers a new picker, keeps the viewer and recovers sound', async ({
+  page: p,
+  browser,
+}) => {
+  errors.length = 0
+  await observe(p)
+  await p.goto('./')
+  await click(p, 'Create room')
+  await p.evaluate(() => {
+    const pick = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getDisplayMedia = async (opts) => {
+      navigator.mediaDevices.getDisplayMedia = pick
+      const stream = await pick(opts)
+      for (const t of stream.getAudioTracks()) {
+        stream.removeTrack(t)
+        t.stop()
+      }
+      return stream
+    }
+  })
+  await click(p, 'Share screen')
+  await expect(p.getByText(/No audio track/)).toBeVisible()
+  const v = await join(browser, await invite(p), 'Jo')
+  try {
+    await approve(p)
+    await expect(v.getByText('No audio')).toBeVisible()
+    await p.locator('.audio-notice button').first().click()
+    await expect.poll(() => media(v)).toBe(true)
+    await expect(p.getByText(/No audio track/)).toHaveCount(0)
+    await expect(v.locator('video')).toHaveJSProperty('muted', false)
+    await click(p, 'Stream settings')
+    await p
+      .getByLabel('Shared audio', { exact: false })
+      .filter({ visible: true })
+      .last()
+      .press('ArrowLeft')
+    await click(p, 'Close')
+    await expect
+      .poll(() =>
+        v.evaluate(
+          async () =>
+            Array.from((await window.pcs[0].getStats()).values()).find(
+              (x) => x.type === 'inbound-rtp' && x.mid === '1',
+            )?.audioLevel,
+        ),
+      )
+      .toBeGreaterThan(0.1)
+    expect(await v.evaluate(() => window.pcs.length)).toBe(1)
+    await click(p, 'End room')
+    await click(p, 'End for everyone')
+    expect(errors).toEqual([])
+  } finally {
+    await v.close()
+  }
+})

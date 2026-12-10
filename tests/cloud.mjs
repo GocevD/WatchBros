@@ -6,6 +6,23 @@ const errors = []
 try {
   async function page() {
     const p = await b.newPage()
+    await p.addInitScript(() => {
+      window.voicePlayers = []
+      window.Audio = class extends window.Audio {
+        constructor() {
+          super()
+          window.voicePlayers.push(this)
+        }
+      }
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext()
+        const osc = ctx.createOscillator()
+        const out = ctx.createMediaStreamDestination()
+        osc.connect(out)
+        osc.start()
+        return out.stream
+      }
+    })
     p.on('pageerror', (e) => errors.push(e.message))
     p.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text().split('://')[0])
@@ -41,6 +58,30 @@ try {
   await v.getByText('Waiting for the host').waitFor({ timeout: 10000 })
   await v.locator('.status').filter({ hasText: 'Connected' }).waitFor({ timeout: 20000 })
   await p.keyboard.press('Escape')
+  for (const [speaker, listener] of [
+    [v, p],
+    [p, v],
+  ]) {
+    await speaker.getByRole('button', { name: 'Turn on microphone' }).click()
+    await listener.waitForFunction(() =>
+      window.voicePlayers.some((a) => a.srcObject && !a.paused && !a.muted),
+    )
+    const heard = await listener.evaluate(async () => {
+      const ctx = new AudioContext()
+      const meter = ctx.createAnalyser()
+      ctx.createMediaStreamSource(window.voicePlayers[0].srcObject).connect(meter)
+      const data = new Float32Array(meter.fftSize)
+      for (let n = 0; n < 60; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        meter.getFloatTimeDomainData(data)
+        if (Math.max(...data) > 0.05) break
+      }
+      await ctx.close()
+      return Math.max(...data)
+    })
+    expect(heard).toBeGreaterThan(0.05)
+    await speaker.getByRole('button', { name: 'Turn off microphone' }).click()
+  }
   await p.getByText('Share screen', { exact: true }).click()
   await v.waitForFunction(
     () => document.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames > 5,
@@ -51,7 +92,7 @@ try {
   await p.getByText('End for everyone').click()
   await v.getByText('The host ended the room.').waitFor({ timeout: 10000 })
   expect(errors).toEqual([])
-  console.log('Signaling, approval, decoded frames and shutdown passed.')
+  console.log('Signaling, approval, two-way voice, decoded frames and shutdown passed.')
 } finally {
   await b.close()
 }

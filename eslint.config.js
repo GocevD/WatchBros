@@ -10,6 +10,9 @@ export default [
     languageOptions: {
       globals: {
         console: 'readonly',
+        window: 'readonly',
+        AudioContext: 'readonly',
+        setTimeout: 'readonly',
         navigator: 'readonly',
         document: 'readonly',
         setInterval: 'readonly',

@@ -34,13 +34,13 @@ export async function sample(pc: RTCPeerConnection, host: boolean, old?: Sample)
   const path = pair && [report.get(pair.localCandidateId), report.get(pair.remoteCandidateId)]
   const tracks = rows.filter((r) => r.type === (host ? 'outbound-rtp' : 'inbound-rtp'))
   const v = tracks.find((x) => x.kind === 'video')
-  const a = tracks.find((x) => x.kind === 'audio')
+  const audio = tracks.filter((x) => x.kind === 'audio')
   const remote = host
     ? report.get(v?.remoteId) || rows.find((x) => x.type === 'remote-inbound-rtp' && x.kind === 'video')
     : v
   const field = host ? 'bytesSent' : 'bytesReceived'
   const videoBytes = v?.[field] || 0,
-    audioBytes = a?.[field] || 0
+    audioBytes = audio.reduce((sum, x) => sum + (x[field] || 0), 0)
   const s: Sample = {
     time: performance.now(),
     videoBytes,

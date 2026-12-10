@@ -11,6 +11,8 @@ import {
   LogOut,
   Mic,
   MicOff,
+  Headphones,
+  HeadphoneOff,
   Volume2,
   VolumeX,
   Pause,
@@ -72,10 +74,67 @@ function Button({
     </button>
   )
 }
+function VoiceControls({ r }: { r: Room }) {
+  const voice = r.voice
+  const mic = !!voice.mic
+  const off = voice.blocked || voice.muted
+  const label = mic ? 'Turn off microphone' : 'Turn on microphone'
+  return (
+    <div className="voice-controls">
+      <button
+        className={mic ? 'selected mic' : 'mic'}
+        title={label}
+        aria-label={label}
+        aria-pressed={mic}
+        disabled={voice.requesting || (!r.host && !r.link?.voice)}
+        onClick={() => r.microphone()}
+      >
+        {mic ? <Mic /> : <MicOff />}
+        <span>{voice.requesting ? 'Allow mic…' : mic ? 'Mic on' : 'Mic off'}</span>
+      </button>
+      <Button
+        name={off ? 'Enable voice chat sound' : 'Mute voice chat sound'}
+        active={off}
+        action={() => voice.listen()}
+      >
+        {off ? <HeadphoneOff /> : <Headphones />}
+      </Button>
+    </div>
+  )
+}
+function AudioMeter({ r }: { r: Room }) {
+  const ref = useRef<HTMLMeterElement>(null)
+  const analyser = r.media.analyser
+  useEffect(() => {
+    if (!analyser) return
+    const data = new Float32Array(analyser.fftSize)
+    const timer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(data)
+      let peak = 0
+      for (const x of data) peak = Math.max(peak, Math.abs(x))
+      if (ref.current) ref.current.value = Math.sqrt(peak)
+    }, 100)
+    return () => clearInterval(timer)
+  }, [analyser])
+  if (!r.live)
+    return (
+      <div className="status preview">
+        <Monitor />
+        Host preview
+      </div>
+    )
+  if (!r.media.system) return <small className="preview">Video only</small>
+  return (
+    <div className="status preview">
+      {r.media.muted || !r.s.system ? 'Sound muted' : 'Shared audio'}
+      <meter aria-label="Shared audio level" ref={ref} min={0} max={1} value={0} />
+    </div>
+  )
+}
 function Player({ r, stats }: { r: Room; stats: () => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const [muted, mute] = useState(true),
+  const [muted, mute] = useState(false),
     [volume, vol] = useState(1),
     [hidden, hide] = useState(false),
     [fit, size] = useState(true),
@@ -114,7 +173,12 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
         .play()
         .then(() => block(false))
         .catch((e) => {
-          if (e.name === 'NotAllowedError') block(true)
+          if (el.srcObject && e.name === 'NotAllowedError') {
+            el.muted = true
+            mute(true)
+            block(true)
+            void el.play().catch(() => {})
+          }
         })
   }
   useEffect(() => {
@@ -172,6 +236,14 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
   useEffect(() => {
     if (video.current) video.current.volume = volume
   }, [volume])
+  function enableSound() {
+    const el = video.current
+    if (!el) return
+    el.muted = false
+    mute(false)
+    block(false)
+    play()
+  }
   const waiting = !r.host && !r.joined
   return (
     <div
@@ -222,15 +294,17 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
                 <MonitorUp />
                 Share screen
               </button>
-              <small>To share sound, enable audio in the browser picker.</small>
+              <small>
+                Choose Entire Screen and turn on “Share system audio”, or share a tab with audio.
+              </small>
             </>
           )}
         </div>
       )}
       {!r.host && r.live && blocked && (
-        <button className="primary middle" onClick={play}>
+        <button className="primary middle" onClick={enableSound}>
           <Play />
-          Play stream
+          Tap to play with sound
         </button>
       )}
       {!r.host && r.live && (
@@ -238,8 +312,8 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
           <Button
             name={muted ? 'Unmute (M)' : 'Mute (M)'}
             action={() => {
-              mute(!muted)
-              play()
+              if (muted) enableSound()
+              else mute(true)
             }}
           >
             {muted || !volume ? <VolumeX /> : <Volume2 />}
@@ -258,6 +332,7 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
             }}
           />
           <div className="spacer" />
+          {(theater || full) && <VoiceControls r={r} />}
           {!r.audible ? <small>No audio</small> : muted && <small>Muted</small>}
           <Button name="More controls" action={() => menu(!more)}>
             <Ellipsis />
@@ -312,6 +387,7 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
   const [panel, open] = useState('')
   const close = () => open('')
   const m = r.media
+  const [dismissed, dismiss] = useState<MediaStream>()
   const trouble = !r.online || r.pendingConnection
   const stalled = [...r.links.values()].some((l) => l.failedAt && Date.now() - l.failedAt > 9000)
   if (r.ended)
@@ -405,34 +481,52 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
           <button onClick={() => open('Viewers')}>Review</button>
         </div>
       )}
+      {r.host && r.live && !m.system && dismissed !== m.screen && (
+        <div className="notice audio-notice">
+          <VolumeX />
+          <span>
+            No audio track. Choose <strong>Entire Screen</strong> and enable{' '}
+            <strong>Share system audio</strong>, or choose a tab with audio. System audio includes other
+            apps.
+          </span>
+          <button onClick={() => void r.share(true)}>Retry with audio</button>
+          <Button name="Continue without sound" action={() => dismiss(m.screen)}>
+            <X />
+          </Button>
+        </div>
+      )}
+      {r.host && m.system && m.context?.state !== 'running' && (
+        <div className="notice">
+          Audio processing is paused.<button onClick={() => m.resume()}>Resume audio</button>
+        </div>
+      )}
+      {r.voice.blocked && (r.host || r.joined) && (
+        <div className="notice">
+          <button onClick={() => r.voice.listen()}>Enable voice chat sound</button>
+        </div>
+      )}
       <Player r={r} stats={() => open('Diagnostics')} />
       <footer>
         {r.host ? (
           <>
-            <div className="status preview">
-              <Monitor />
-              {r.live ? (m.system ? 'Muted preview' : 'No system audio') : 'Host preview'}
-            </div>
+            <AudioMeter r={r} />
             <div className="dock">
+              <VoiceControls r={r} />
               {r.live && (
                 <>
                   <Button
-                    name={m.mic ? 'Turn off microphone' : 'Turn on microphone'}
-                    active={!!m.mic}
-                    action={() => void m.microphone(r.s, r.publish).catch(r.error)}
-                  >
-                    {m.mic ? <Mic /> : <MicOff />}
-                  </Button>
-                  <Button
                     name={
                       !m.system
-                        ? 'No shared audio'
+                        ? 'Retry with audio'
                         : m.muted
                           ? 'Unmute shared audio'
                           : 'Mute shared audio'
                     }
-                    disabled={!m.system}
                     action={() => {
+                      if (!m.system) {
+                        void r.share(true)
+                        return
+                      }
                       m.muted = !m.muted
                       m.levels(r.s)
                       r.publish()
@@ -470,10 +564,13 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
             </div>
           </>
         ) : (
-          <div className="status">
-            <Signal />
-            {r.link ? health(r.link) : 'Waiting'}
-          </div>
+          <>
+            <div className="status">
+              <Signal />
+              {r.link ? health(r.link) : 'Waiting'}
+            </div>
+            {r.joined && <VoiceControls r={r} />}
+          </>
         )}
         <button
           className="diag"
@@ -625,7 +722,10 @@ function App() {
                   required
                 />
               </label>
-              <p>Your IP address may be visible to peers when connecting. Only join rooms you trust.</p>
+              <p>
+                Your mic starts off. If you turn it on, everyone in the room can hear you. Peers may see
+                your IP address.
+              </p>
               {err && <p role="alert">{err}</p>}
               <button className="primary wide big">
                 <Link2 />

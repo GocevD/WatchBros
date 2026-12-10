@@ -9,6 +9,7 @@ import {
   opus,
   type Settings,
 } from './media'
+import { VoiceChat } from './voice'
 import { Signal, identity, token, stun, endpoint, type Message } from './signal'
 import { sample, Adapt, type Sample } from './stats'
 
@@ -16,6 +17,9 @@ export class Link {
   pc: RTCPeerConnection
   video?: RTCRtpTransceiver
   audio?: RTCRtpTransceiver
+  voice?: RTCRtpTransceiver
+  private voiceMid?: string
+  speaking = false
   history: Sample[] = []
   adapt = new Adapt()
   stream = new MediaStream()
@@ -45,11 +49,19 @@ export class Link {
     if (room.host) {
       this.video = pc.addTransceiver('video', { direction: 'sendonly' })
       this.audio = pc.addTransceiver('audio', { direction: 'sendonly' })
+      this.voice = pc.addTransceiver('audio', { direction: 'sendrecv' })
     }
     pc.onicecandidate = (e) => {
       if (e.candidate) void this.send({ type: 'ice', ice: e.candidate.toJSON(), rev: this.revision })
     }
     pc.ontrack = (e) => {
+      if (
+        e.track.kind === 'audio' &&
+        (e.transceiver === this.voice || e.transceiver.mid === this.voiceMid)
+      ) {
+        room.voice.receive(id, e.track)
+        return
+      }
       if (!room.host) {
         for (const t of this.stream.getTracks()) if (t.kind === e.track.kind) this.stream.removeTrack(t)
         this.stream.addTrack(e.track)
@@ -86,9 +98,17 @@ export class Link {
       })
     return this.update
   }
+  async syncVoice() {
+    if (!this.voice) return
+    const track = this.room.voice.outgoing(this.id)
+    const sender = this.voice.sender
+    if (sender.track !== track) await sender.replaceTrack(track)
+    if (track && this.pc.currentLocalDescription) await tune(sender, { ...this.room.s, audio: 40 }, 0)
+  }
   async params() {
     const { s, links } = this.room
     if (this.video && this.audio) {
+      await this.syncVoice()
       await tune(this.video.sender, s, limit(s, links.size) * this.adapt.factor)
       await tune(this.audio.sender, { ...s, audio: audioLimit(s, links.size) }, 0)
     }
@@ -98,6 +118,7 @@ export class Link {
       const { media } = this.room
       if (!this.video || !this.audio) return
       try {
+        await this.syncVoice()
         const video = media.video ?? null
         const audio = media.audio ?? null
         if (this.video.sender.track !== video) await this.video.sender.replaceTrack(video)
@@ -131,6 +152,7 @@ export class Link {
         name: room.s.codec,
         stereo: room.s.stereo,
         bitrate: room.s.audio,
+        voiceMid: this.voice?.mid ?? undefined,
       })
     })
   }
@@ -156,12 +178,22 @@ export class Link {
       if (typeof m.sdp !== 'string' || m.sdp.length > 65000) return
       if (!room.host && m.type === 'offer') {
         this.revision = m.rev
+        this.voiceMid = typeof m.voiceMid === 'string' ? m.voiceMid : undefined
         await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp })
+        this.voice = pc
+          .getTransceivers()
+          .find((t) => t.mid === this.voiceMid && t.receiver.track.kind === 'audio')
+        if (this.voice) {
+          this.voice.direction = 'sendrecv'
+          await this.syncVoice()
+        }
         const v = pc.getTransceivers().find((t) => t.receiver.track.kind === 'video')
         if (v && typeof m.name === 'string') prefer(v, { ...room.s, codec: m.name })
         latency(pc, room.s.mode)
         const answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
+        await this.syncVoice()
+        room.render()
         await this.send({
           type: 'answer',
           rev: this.revision,
@@ -220,6 +252,7 @@ export class Link {
       this.pc.onicecandidate =
       this.pc.ontrack =
         null
+    this.room.voice.remove(this.id)
     this.pc.close()
     this.stream.getTracks().forEach((t) => t.stop())
   }
@@ -234,6 +267,7 @@ export class Room {
   pending = new Map<string, { name: string; last: number }>()
   banned = new Set<string>()
   media = new Capture()
+  voice: VoiceChat
   servers = stun
   s = preferences()
   online = false
@@ -270,8 +304,10 @@ export class Room {
     public name = 'Host',
   ) {
     this.host = !inviteData
+    this.voice = new VoiceChat(this.host, render)
   }
   async start() {
+    this.voice.start()
     const me = await identity()
     if (this.ended) return
     this.hostId = this.inviteData?.host || me.id
@@ -308,12 +344,27 @@ export class Room {
               : 'Connection interrupted. Retrying…'
     this.render()
   }
+  microphone() {
+    if (this.ended || (!this.host && !this.link?.voice)) return
+    this.warning = ''
+    void this.voice
+      .toggle(this.s.mic, () => {
+        if (!this.host) {
+          const l = this.link
+          if (l) void l.serialize(() => l.syncVoice())
+          this.hello()
+        }
+        this.render()
+      })
+      .catch(this.error)
+  }
   hello() {
     void this.signal.send(this.hostId, {
       type: 'join',
       token: this.inviteData!.token,
       name: this.name,
       rev: this.link?.revision,
+      mic: !!this.voice.mic,
     })
   }
   tick() {
@@ -361,6 +412,10 @@ export class Room {
       if (m.type === 'join') {
         if (l) {
           l.last = Date.now()
+          if (l.speaking !== (m.mic === true)) {
+            l.speaking = m.mic === true
+            this.render()
+          }
           if (m.rev === undefined) {
             void l.send({ type: 'approved', servers: this.servers })
             l.failedAt ||= Date.now()
@@ -405,6 +460,7 @@ export class Room {
         if (l) {
           l.close()
           this.links.delete(id)
+          this.voice.off()
           this.joined = false
           this.live = false
         }
@@ -507,16 +563,23 @@ export class Room {
     }
     this.render()
   }
-  async share() {
+  async share(systemWindow = false) {
     if (this.selecting) return
     const original = this.media.screen
     this.selecting = true
     this.warning = ''
     try {
-      await this.media.select(this.s, this.stop, this.publish, () => !this.ended && this.selecting)
+      await this.media.select(
+        this.s,
+        this.stop,
+        this.publish,
+        () => !this.ended && this.selecting,
+        systemWindow,
+      )
       if (!this.ended) this.publish()
     } catch (e) {
       if (this.media.screen !== original) this.stop()
+      else if (!original) this.media.clear()
       this.error(e)
     } finally {
       this.selecting = false
@@ -525,6 +588,7 @@ export class Room {
   stop = () => {
     this.selecting = false
     this.media.clear()
+    this.voice.off()
     this.publish()
   }
   async configure(change: Partial<Settings>) {
@@ -536,8 +600,10 @@ export class Room {
       /* Memory only */
     }
     this.render()
+    const previousAudio = this.media.audio
     this.media.levels(this.s)
-    if ('system' in change || 'mic' in change) return
+    this.voice.level(this.s.mic)
+    if ('mic' in change || ('system' in change && previousAudio === this.media.audio)) return
     if ('height' in change || 'fps' in change || 'hint' in change) await this.media.configure(this.s)
     const renegotiate =
       before.codec !== this.s.codec || before.stereo !== this.s.stereo || before.audio !== this.s.audio
@@ -600,6 +666,7 @@ export class Room {
         )
       : [this.signal?.send(this.hostId, { type: 'leave' })]
     for (const l of this.links.values()) l.close()
+    this.voice.close()
     this.links.clear()
     this.pending.clear()
     void Promise.allSettled(sent).then(() => window.setTimeout(() => this.signal?.close(), 180))

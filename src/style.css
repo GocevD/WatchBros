@@ -797,3 +797,84 @@ select {
     transition: none !important;
   }
 }
+.voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.voice-controls .mic {
+  gap: 7px;
+  padding: 0 11px;
+}
+.voice-controls .mic.selected {
+  color: #bdf5d3;
+  background: #164937;
+  border-color: #3e775c;
+}
+.voice-controls .mic:disabled {
+  cursor: wait;
+}
+.preview meter {
+  width: 68px;
+  height: 14px;
+}
+.preview meter::-webkit-meter-optimum-value {
+  background: #8fddbb;
+}
+.audio-notice span {
+  max-width: 620px;
+}
+.empty small {
+  max-width: min(92%, 480px);
+  line-height: 1.6;
+}
+@media (max-width: 1030px) {
+  .studio .preview {
+    display: none;
+  }
+  .dock .voice-controls .mic {
+    width: 40px;
+  }
+  .dock .voice-controls .mic span {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .audio-notice {
+    flex-wrap: wrap;
+    text-align: center;
+  }
+  .audio-notice span {
+    width: 90%;
+  }
+  .audio-notice > svg,
+  .playback .mic span,
+  .playback:has(.voice-controls) small {
+    display: none;
+  }
+  .playback .voice-controls .mic {
+    padding: 0;
+    width: 36px;
+  }
+  .playback:has(.voice-controls) input {
+    width: 58px;
+  }
+  .dock,
+  .dock .voice-controls {
+    gap: 2px;
+  }
+  .dock .icon,
+  .dock button,
+  .dock .voice-controls .mic {
+    width: 34px;
+  }
+  .voice-controls .mic {
+    font-size: 0.82rem;
+    padding: 0 9px;
+  }
+}
+@media (max-width: 360px) {
+  .voice-controls .mic span {
+    display: none;
+  }
+}

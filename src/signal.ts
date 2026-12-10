@@ -56,6 +56,8 @@ export type Message = {
   rev?: number
   stereo?: boolean
   bitrate?: number
+  voiceMid?: string
+  mic?: boolean
 }
 const peerName = (s: string) =>
   'vesper' + Array.from(decode(s), (n) => n.toString(16).padStart(2, '0')).join('')
