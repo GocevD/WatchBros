@@ -88,11 +88,22 @@ try {
     null,
     { timeout: 18000 },
   )
+  for (const peer of [p, v]) {
+    await peer.getByRole('button', { name: 'Fullscreen', exact: true }).click()
+    await peer.waitForFunction(() => document.fullscreenElement?.classList.contains('stage'))
+    await expect(peer.locator('.playback')).toHaveCSS('opacity', '0', { timeout: 7000 })
+    await expect(peer.locator('video')).toHaveCSS('cursor', 'none')
+    await peer.mouse.move(150, 150)
+    await peer.getByRole('button', { name: 'Exit fullscreen', exact: true }).click()
+    await peer.waitForFunction(() => !document.fullscreenElement)
+  }
   await p.getByText('End room').click()
   await p.getByText('End for everyone').click()
   await v.getByText('The host ended the room.').waitFor({ timeout: 10000 })
   expect(errors).toEqual([])
-  console.log('Signaling, approval, two-way voice, decoded frames and shutdown passed.')
+  console.log(
+    'Signaling, approval, two-way voice, decoded frames, host and viewer fullscreen and shutdown passed.',
+  )
 } finally {
   await b.close()
 }

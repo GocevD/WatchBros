@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useReducer, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useReducer, useCallback, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   MonitorUp,
@@ -131,15 +131,75 @@ function AudioMeter({ r }: { r: Room }) {
     </div>
   )
 }
-function Player({ r, stats }: { r: Room; stats: () => void }) {
-  const video = useRef<HTMLVideoElement>(null)
+function useFullscreen(live: boolean) {
   const box = useRef<HTMLDivElement>(null)
+  const [native, setNative] = useState(false)
+  const [fallback, setFallback] = useState(false)
+  const exit = useCallback(() => {
+    setFallback(false)
+    if (box.current && document.fullscreenElement === box.current) {
+      void document.exitFullscreen().catch(() => setNative(document.fullscreenElement === box.current))
+    }
+  }, [])
+  const toggle = useCallback(async () => {
+    const el = box.current
+    if (!el || !live) return
+    if (fallback || document.fullscreenElement === el) return exit()
+    if (document.fullscreenEnabled && el.requestFullscreen) {
+      try {
+        await el.requestFullscreen()
+        return
+      } catch {
+        // An embedding page can deny fullscreen even when the API exists.
+      }
+    }
+    const video = el.querySelector('video') as HTMLVideoElement & { webkitEnterFullscreen?: () => void }
+    if (video?.webkitEnterFullscreen) {
+      try {
+        video.webkitEnterFullscreen()
+        return
+      } catch {
+        // Some WebKit builds only support native presentation of file-backed video.
+      }
+    }
+    setFallback(true)
+  }, [live, fallback, exit])
+  useEffect(() => {
+    const change = () => setNative(!!box.current && document.fullscreenElement === box.current)
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]'))
+        return
+      if (e.key.toLowerCase() === 'f') void toggle()
+      if (e.key === 'Escape' && (fallback || document.fullscreenElement === box.current)) exit()
+    }
+    document.addEventListener('fullscreenchange', change)
+    window.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('fullscreenchange', change)
+      window.removeEventListener('keydown', key)
+    }
+  }, [toggle, fallback, exit])
+  useEffect(() => {
+    if (!live) exit()
+  }, [live, native, fallback, exit])
+  return { box, full: native || fallback, fallback, toggle }
+}
+function Player({
+  r,
+  stats,
+  display,
+}: {
+  r: Room
+  stats: () => void
+  display: ReturnType<typeof useFullscreen>
+}) {
+  const video = useRef<HTMLVideoElement>(null)
+  const { box, full, fallback, toggle: fullscreen } = display
   const [muted, mute] = useState(false),
     [volume, vol] = useState(1),
     [hidden, hide] = useState(false),
     [fit, size] = useState(true),
     [theater, wide] = useState(false),
-    [full, expand] = useState(false),
     [blocked, block] = useState(false),
     [more, menu] = useState(false)
   const timeout = useRef<number>(undefined)
@@ -148,16 +208,17 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
   const show = () => {
     hide(false)
     clearTimeout(timeout.current)
-    timeout.current = window.setTimeout(() => hide(true), 3000)
+    timeout.current = window.setTimeout(() => {
+      if (full) menu(false)
+      hide(true)
+    }, 3000)
   }
-  const fullscreen = async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else await box.current?.requestFullscreen()
-    } catch (e) {
-      r.error(e)
-    }
-  }
+  useEffect(() => {
+    if (full || !r.live) wide(false)
+    menu(false)
+    show()
+    return () => clearTimeout(timeout.current)
+  }, [full, r.live])
   const pip = async () => {
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture()
@@ -192,9 +253,9 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
     }
   }, [stream, r.live])
   useEffect(() => {
-    const resize = () => expand(!!document.fullscreenElement)
     const key = (e: KeyboardEvent) => {
       if (
+        !r.live ||
         document.querySelector('dialog[open]') ||
         e.ctrlKey ||
         e.metaKey ||
@@ -203,14 +264,11 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
       )
         return
       switch (e.key.toLowerCase()) {
-        case 'f':
-          void fullscreen()
-          break
         case 'm':
           mute((x) => !x)
           break
         case 't':
-          wide((x) => !x)
+          if (!full) wide((x) => !x)
           break
         case 'escape':
           wide(false)
@@ -227,12 +285,10 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
       show()
     }
     if (!r.host) window.addEventListener('keydown', key)
-    document.addEventListener('fullscreenchange', resize)
     return () => {
       window.removeEventListener('keydown', key)
-      document.removeEventListener('fullscreenchange', resize)
     }
-  }, [r])
+  }, [r, full])
   useEffect(() => {
     if (video.current) video.current.volume = volume
   }, [volume])
@@ -249,11 +305,18 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
     <div
       ref={box}
       className={
-        'stage ' + (theater ? 'theater ' : '') + (hidden && !r.host && r.live && !more ? 'hidden' : '')
+        'stage ' +
+        (theater || fallback ? 'theater ' : '') +
+        (hidden && (!r.host || full) && r.live && !more ? 'hidden' : '')
       }
       onPointerMove={show}
       onPointerDown={show}
       onFocus={show}
+      onKeyDownCapture={(event) => {
+        // Wake the controls before activating a focused button the user can't see.
+        if (full && hidden && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+        show()
+      }}
     >
       <video
         ref={video}
@@ -307,6 +370,29 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
           Tap to play with sound
         </button>
       )}
+      {fallback && (
+        <div className="window-mode" role="status">
+          Browser fullscreen unavailable · Filling window
+        </div>
+      )}
+      {r.host && full && (
+        <div className="playback">
+          <VoiceControls r={r} />
+          <div className="spacer" />
+          <button className="danger" onClick={r.stop} aria-label="Stop sharing">
+            <Square />
+            <span>Stop sharing</span>
+          </button>
+          <button
+            onClick={() => void fullscreen()}
+            aria-label="Exit fullscreen"
+            title="Exit fullscreen (F)"
+          >
+            <Minimize />
+            <span>Exit fullscreen</span>
+          </button>
+        </div>
+      )}
       {!r.host && r.live && (
         <div className="playback" onPointerDown={show}>
           <Button
@@ -349,15 +435,17 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
                   Picture in picture
                 </button>
               )}
-              <button
-                onClick={() => {
-                  wide(!theater)
-                  menu(false)
-                }}
-              >
-                <RectangleHorizontal />
-                Theater (T)
-              </button>
+              {!full && (
+                <button
+                  onClick={() => {
+                    wide(!theater)
+                    menu(false)
+                  }}
+                >
+                  <RectangleHorizontal />
+                  Theater (T)
+                </button>
+              )}
               <button
                 onClick={() => {
                   stats()
@@ -373,17 +461,16 @@ function Player({ r, stats }: { r: Room; stats: () => void }) {
               </button>
             </div>
           )}
-          {document.fullscreenEnabled && (
-            <Button name="Fullscreen (F)" action={() => void fullscreen()}>
-              {full ? <Minimize /> : <Maximize />}
-            </Button>
-          )}
+          <Button name={full ? 'Exit fullscreen' : 'Fullscreen (F)'} action={() => void fullscreen()}>
+            {full ? <Minimize /> : <Maximize />}
+          </Button>
         </div>
       )}
     </div>
   )
 }
 function Studio({ r, home }: { r: Room; home: () => void }) {
+  const display = useFullscreen(r.live && !r.ended)
   const [panel, open] = useState('')
   const close = () => open('')
   const m = r.media
@@ -406,7 +493,7 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
     )
   return (
     <main className="studio">
-      <header>
+      <header className={r.host ? 'host-header' : undefined} inert={display.full}>
         <Brand />
         <span className="divider" />
         <div className="status">
@@ -423,6 +510,17 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
           )}
         </div>
         <div className="spacer" />
+        <button
+          className="fullscreen-toggle"
+          aria-label="Fullscreen"
+          aria-keyshortcuts="F"
+          disabled={!r.live}
+          title={r.live ? 'Fullscreen (F)' : 'Fullscreen becomes available when sharing starts'}
+          onClick={() => void display.toggle()}
+        >
+          <Maximize />
+          <span>Fullscreen</span>
+        </button>
         {r.host && (
           <>
             <CopyLink r={r} />
@@ -440,10 +538,11 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
         )}
         <button
           className="danger"
+          aria-label={r.host ? 'End room' : 'Leave'}
           onClick={() => (r.host ? open('End room') : r.finish('You left the room.'))}
         >
           <LogOut />
-          {r.host ? 'End room' : 'Leave'}
+          <span>{r.host ? 'End room' : 'Leave'}</span>
         </button>
       </header>
       {trouble && (
@@ -505,8 +604,8 @@ function Studio({ r, home }: { r: Room; home: () => void }) {
           <button onClick={() => r.voice.listen()}>Enable voice chat sound</button>
         </div>
       )}
-      <Player r={r} stats={() => open('Diagnostics')} />
-      <footer>
+      <Player r={r} stats={() => open('Diagnostics')} display={display} />
+      <footer inert={display.full}>
         {r.host ? (
           <>
             <AudioMeter r={r} />

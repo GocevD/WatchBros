@@ -361,13 +361,29 @@ em {
   position: absolute;
 }
 .stage:fullscreen,
-.theater {
+.stage.theater {
   border: none;
   border-radius: 0;
 }
 .theater {
   position: fixed;
+  height: 100dvh;
   z-index: 4;
+}
+.window-mode {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+  background: #101019db;
+  font-size: 0.82rem;
+  padding: 8px 14px;
+  border-radius: 12px;
+  pointer-events: none;
+  transition: opacity 0.2s;
 }
 .empty {
   display: flex;
@@ -431,6 +447,8 @@ em {
 .hidden {
   cursor: none;
 }
+.hidden .window-mode,
+.hidden:is(:fullscreen, .theater) :is(.playback, .middle),
 .hidden .playback:not(:has(:focus-visible)) {
   opacity: 0;
   pointer-events: none;
@@ -622,6 +640,12 @@ select {
     background-size: auto 82%;
     background-position: 54% bottom;
     mask-image: linear-gradient(transparent 17%, black 37%);
+  }
+}
+@media (max-width: 950px) {
+  .host-header .divider,
+  .host-header .status {
+    display: none;
   }
 }
 @media (max-width: 840px) {
@@ -873,7 +897,21 @@ select {
     padding: 0 9px;
   }
 }
+@media (max-width: 520px) {
+  .host-header .danger span,
+  .playback > button span {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .host-header .fullscreen-toggle svg,
+  .host-header .primary svg {
+    display: none;
+  }
+}
 @media (max-width: 360px) {
+  .host-header .brand,
+  .host-header .spacer,
   .voice-controls .mic span {
     display: none;
   }

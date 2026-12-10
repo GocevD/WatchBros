@@ -125,6 +125,73 @@ async function invite(p: Page) {
   expect(link).toContain('/WatchBros/#')
   return link
 }
+test('fullscreen for both peers, keyboard controls and window fallback', async ({
+  page: p,
+  browser,
+}) => {
+  errors.length = 0
+  await observe(p)
+  await p.goto('./')
+  await click(p, 'Create room')
+  const button = (page: Page) => page.getByRole('button', { name: 'Fullscreen', exact: true })
+  const native = (page: Page) =>
+    page.evaluate(() => !!document.fullscreenElement?.classList.contains('stage'))
+  await expect(button(p)).toBeDisabled()
+  const v = await join(browser, await invite(p), 'Ada')
+  await approve(p)
+  await click(p, 'Share screen')
+  await expect.poll(() => media(v)).toBe(true)
+  await expect(v.locator('.stage')).toHaveClass(/hidden/)
+  for (const peer of [p, v]) {
+    const role = peer === p ? 'host' : 'viewer'
+    await peer.screenshot({ path: 'test-results/' + role + '-header.png' })
+    await button(peer).click()
+    await expect.poll(() => native(peer)).toBe(true)
+    await expect(
+      peer.locator('.stage').getByRole('button', { name: 'Turn on microphone' }),
+    ).toBeVisible()
+    await peer.screenshot({ path: 'test-results/' + role + '-fullscreen.png' })
+    await click(peer, 'Exit fullscreen')
+    await expect.poll(() => native(peer)).toBe(false)
+    await peer.keyboard.press('f')
+    await expect.poll(() => native(peer)).toBe(true)
+    if (peer === v) await click(peer, 'More controls')
+    await peer.keyboard.press('Tab')
+    const controls = peer.locator('.stage .playback')
+    await expect(controls).toHaveCSS('opacity', '0', { timeout: 6000 })
+    await expect(controls).toHaveCSS('pointer-events', 'none')
+    await expect(peer.locator('video')).toHaveCSS('cursor', 'none')
+    await expect(peer.locator('.more')).toHaveCount(0)
+    await peer.screenshot({ path: 'test-results/' + role + '-idle.png' })
+    await peer.mouse.move(150, 150)
+    await expect(controls).toHaveCSS('opacity', '1')
+    await peer.keyboard.press('Escape')
+    await expect.poll(() => native(peer)).toBe(false)
+    for (const width of [390, 320]) {
+      await peer.setViewportSize({ width, height: 844 })
+      await peer.screenshot({ path: 'test-results/' + role + '-' + width + '.png' })
+      expect(await peer.locator('header').evaluate((h) => h.clientHeight)).toBeLessThan(90)
+    }
+  }
+  await v.evaluate(() => {
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true })
+  })
+  await button(v).click()
+  await expect(v.locator('.stage.theater')).toBeVisible()
+  await v.screenshot({ path: 'test-results/window-mode.png' })
+  await click(v, 'Exit fullscreen')
+  await expect(v.locator('.stage.theater')).toHaveCount(0)
+  await v.locator('video').dblclick()
+  await expect(v.locator('.stage.theater')).toBeVisible()
+  await button(p).click()
+  await expect.poll(() => native(p)).toBe(true)
+  await p.locator('.stage').getByRole('button', { name: 'Stop sharing' }).click()
+  await expect.poll(() => native(p)).toBe(false)
+  await expect(v.locator('.stage.theater')).toHaveCount(0)
+  await expect(button(v)).toBeDisabled()
+  await v.close()
+  expect(errors).toEqual([])
+})
 test('production subpath, admission, real media, controls, recovery and cleanup', async ({
   page: p,
   browser,
